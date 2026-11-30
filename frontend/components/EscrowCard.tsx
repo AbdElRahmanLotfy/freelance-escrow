@@ -29,10 +29,10 @@ interface EscrowCardProps {
   arbitrator: string;
   amount: bigint;
   yieldEarned: bigint;
-  duration: bigint; // Added
+  duration: bigint;
   state: number;
   yieldActive: boolean;
-  apyBps: number; // Added
+  apyBps: number;
   onRefresh: () => void;
 }
 
@@ -65,10 +65,10 @@ export default function EscrowCard({
   arbitrator,
   amount,
   yieldEarned,
-  duration, // Added
+  duration,
   state,
   yieldActive,
-  apyBps, // Added
+  apyBps,
   onRefresh,
 }: EscrowCardProps) {
   const { address } = useAppKitAccount();
