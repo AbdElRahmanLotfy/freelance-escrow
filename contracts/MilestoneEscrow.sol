@@ -34,12 +34,30 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         Disputed
     }
 
+    // ---------- Configuration (pilot constants) ----------
+    uint256 public constant CLIENT_REVIEW_WINDOW = 7 days;
+    uint256 public constant AUTO_RELEASE_WINDOW = 14 days;
+    uint256 public constant REVISION_RESPONSE_WINDOW = 7 days;
+    uint256 public constant MAX_REVISIONS = 5;
+    uint256 public constant ARBITRATOR_FEE_BPS = 1000; // 10% of yield
+    uint256 public constant FREELANCER_YIELD_BPS = 7000; // 70% of yield
+    uint256 public constant BPS_DENOMINATOR = 10000;
+
+    // ---------- Workflow flags ----------
+    // Bit-packed inside `Milestone.flags` to keep storage tight:
+    uint8 internal constant F_RELEASED = 1 << 0;
+    uint8 internal constant F_DISPUTED = 1 << 1;
+    uint8 internal constant F_REVISION_PENDING = 1 << 2;
+    uint8 internal constant F_REVISION_EXPIRED = 1 << 3;
+
     struct Milestone {
         string name;
         uint256 amount;
-        bool isReleased;
+        uint8 flags;
+        uint256 workRevision;
+        bytes32 workHash;
         uint256 workSubmittedAt;
-        bool isDisputed;
+        uint256 revisionDeadline;
     }
 
     struct EscrowDetails {
@@ -47,6 +65,7 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         address client;
         address freelancer;
         address arbitrator;
+        address yieldStrategy;
         uint256 totalAmount;
         EscrowState state;
         bool yieldActive;
@@ -55,7 +74,6 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
     }
 
     IERC20 public immutable stablecoin;
-    IAavePool public immutable yieldStrategy;
     IAToken public immutable aToken;
     mapping(uint256 => EscrowDetails) public escrows;
     uint256 public escrowCounter;
@@ -63,6 +81,7 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
     uint256 public totalYieldPrincipal;
     uint256 public totalScaledATokenShares;
 
+    // ---------- Events ----------
     event EscrowCreated(
         uint256 indexed escrowId,
         address indexed client,
@@ -74,11 +93,31 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         uint256 amount,
         bool yieldActive
     );
+
     event WorkSubmitted(
         uint256 indexed escrowId,
-        uint256 milestoneIndex,
+        uint256 indexed milestoneIndex,
+        uint256 revision,
+        bytes32 workHash,
+        string ipfsURI,
+        uint256 submittedAt
+    );
+
+    event RevisionRequested(
+        uint256 indexed escrowId,
+        uint256 indexed milestoneIndex,
+        uint256 currentRevision,
+        uint256 revisionDeadline,
+        uint256 requestedAt
+    );
+
+    event RevisionForfeited(
+        uint256 indexed escrowId,
+        uint256 indexed milestoneIndex,
+        uint256 finalRevision,
         uint256 timestamp
     );
+
     event MilestoneReleased(
         uint256 indexed escrowId,
         uint256 milestoneIndex,
@@ -98,67 +137,57 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         uint256 amount,
         uint256 arbitratorFee
     );
+    event Paused(address indexed account);
+    event Unpaused(address indexed account);
 
+    // ---------- Modifiers ----------
     modifier onlyClient(uint256 _escrowId) {
-        require(
-            msg.sender == escrows[_escrowId].client,
-            "Only client can call"
-        );
+        require(msg.sender == escrows[_escrowId].client, "Only client");
         _;
     }
     modifier onlyFreelancer(uint256 _escrowId) {
-        require(
-            msg.sender == escrows[_escrowId].freelancer,
-            "Only freelancer can call"
-        );
+        require(msg.sender == escrows[_escrowId].freelancer, "Only freelancer");
         _;
     }
     modifier onlyArbitrator(uint256 _escrowId) {
-        require(
-            msg.sender == escrows[_escrowId].arbitrator,
-            "Only arbitrator can call"
-        );
+        require(msg.sender == escrows[_escrowId].arbitrator, "Only arbitrator");
         _;
     }
     modifier inState(uint256 _escrowId, EscrowState _state) {
-        require(escrows[_escrowId].state == _state, "Invalid escrow state");
+        require(escrows[_escrowId].state == _state, "Invalid state");
         _;
     }
     modifier notPaused() {
-        require(!isPaused, "Protocol is paused");
+        require(!isPaused, "Paused");
         _;
     }
 
-    constructor(
-        address _stablecoin,
-        address _aavePool,
-        address _aToken
-    ) Ownable(msg.sender) {
+    constructor(address _stablecoin, address _aToken) Ownable(msg.sender) {
         require(_stablecoin != address(0), "Invalid stablecoin");
-        require(_aavePool != address(0), "Invalid Aave pool");
         require(_aToken != address(0), "Invalid aToken");
         stablecoin = IERC20(_stablecoin);
-        yieldStrategy = IAavePool(_aavePool);
         aToken = IAToken(_aToken);
     }
+
+    // =============================================================
+    //                       CREATE ESCROW
+    // =============================================================
 
     function createEscrow(
         string calldata _projectName,
         address _freelancer,
         address _arbitrator,
+        address _yieldStrategy,
         string[] calldata _milestoneNames,
         uint256[] calldata _milestoneAmounts
     ) external notPaused {
         require(_freelancer != address(0), "Invalid freelancer");
         require(_arbitrator != address(0), "Invalid arbitrator");
         require(_freelancer != msg.sender, "Cannot hire yourself");
-        require(
-            _milestoneAmounts.length > 0,
-            "Must have at least one milestone"
-        );
+        require(_milestoneAmounts.length > 0, "No milestones");
         require(
             _milestoneNames.length == _milestoneAmounts.length,
-            "Names and amounts length mismatch"
+            "Length mismatch"
         );
 
         uint256 total = 0;
@@ -172,6 +201,7 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         escrow.client = msg.sender;
         escrow.freelancer = _freelancer;
         escrow.arbitrator = _arbitrator;
+        escrow.yieldStrategy = _yieldStrategy;
         escrow.totalAmount = total;
         escrow.state = EscrowState.Created;
 
@@ -180,9 +210,11 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
                 Milestone({
                     name: _milestoneNames[i],
                     amount: _milestoneAmounts[i],
-                    isReleased: false,
+                    flags: 0,
+                    workRevision: 0,
+                    workHash: bytes32(0),
                     workSubmittedAt: 0,
-                    isDisputed: false
+                    revisionDeadline: 0
                 })
             );
         }
@@ -196,6 +228,10 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         escrowCounter++;
     }
 
+    // =============================================================
+    //                       FUND ESCROW
+    // =============================================================
+
     function fundEscrow(
         uint256 _escrowId,
         uint256 _amount
@@ -207,47 +243,57 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         notPaused
     {
         EscrowDetails storage escrow = escrows[_escrowId];
-        require(
-            _amount == escrow.totalAmount,
-            "Amount must match total milestones"
-        );
+        require(_amount == escrow.totalAmount, "Amount mismatch");
 
         stablecoin.safeTransferFrom(msg.sender, address(this), _amount);
 
-        bool deposited = _depositToYield(_amount, _escrowId);
-        escrow.yieldActive = deposited;
-        escrow.state = EscrowState.InProgress;
+        if (escrow.yieldStrategy != address(0)) {
+            escrow.yieldActive = _depositToYield(_amount, _escrowId);
+        }
 
-        emit EscrowFunded(_escrowId, _amount, deposited);
+        escrow.state = EscrowState.InProgress;
+        emit EscrowFunded(_escrowId, _amount, escrow.yieldActive);
     }
 
     function _depositToYield(
         uint256 _amount,
         uint256 _escrowId
     ) internal returns (bool) {
+        EscrowDetails storage escrow = escrows[_escrowId];
         uint256 scaledBefore = aToken.scaledBalanceOf(address(this));
-        stablecoin.forceApprove(address(yieldStrategy), _amount);
+        stablecoin.forceApprove(escrow.yieldStrategy, _amount);
 
         try
-            yieldStrategy.supply(address(stablecoin), _amount, address(this), 0)
+            IAavePool(escrow.yieldStrategy).supply(
+                address(stablecoin),
+                _amount,
+                address(this),
+                0
+            )
         {
-            stablecoin.forceApprove(address(yieldStrategy), 0);
+            stablecoin.forceApprove(escrow.yieldStrategy, 0);
             uint256 scaledAfter = aToken.scaledBalanceOf(address(this));
             require(scaledAfter > scaledBefore, "No aToken received");
             uint256 shares = scaledAfter - scaledBefore;
-            escrows[_escrowId].scaledATokenShares = shares;
+            escrow.scaledATokenShares = shares;
             totalScaledATokenShares += shares;
             totalYieldPrincipal += _amount;
             return true;
         } catch {
-            stablecoin.forceApprove(address(yieldStrategy), 0);
+            stablecoin.forceApprove(escrow.yieldStrategy, 0);
             return false;
         }
     }
 
+    // =============================================================
+    //                    SUBMIT WORK (PoW)
+    // =============================================================
+
     function submitMilestone(
         uint256 _escrowId,
-        uint256 _index
+        uint256 _index,
+        bytes32 _workHash,
+        string calldata _workURI
     )
         external
         onlyFreelancer(_escrowId)
@@ -255,13 +301,111 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         notPaused
     {
         Milestone storage m = escrows[_escrowId].milestones[_index];
-        require(!m.isReleased, "Milestone already released");
-        require(m.workSubmittedAt == 0, "Work already submitted");
-        require(!m.isDisputed, "Milestone is disputed");
+        require(!_isReleased(m), "Released");
+        require(!_isDisputed(m), "Disputed");
+        require(
+            !_isRevisionExpired(m),
+            "Revision window expired; client must forfeit or dispute"
+        );
+        require(_workHash != bytes32(0), "Empty hash");
 
+        if (m.workRevision == 0) {
+            // first submission
+        } else {
+            require(_isRevisionPending(m), "No revision requested");
+            require(
+                block.timestamp <= m.revisionDeadline,
+                "Revision deadline passed"
+            );
+            m.flags &= ~F_REVISION_PENDING;
+        }
+
+        require(m.workRevision < MAX_REVISIONS, "Max revisions reached");
+
+        m.workHash = _workHash;
+        m.workRevision += 1;
         m.workSubmittedAt = block.timestamp;
-        emit WorkSubmitted(_escrowId, _index, block.timestamp);
+        m.revisionDeadline = 0;
+
+        emit WorkSubmitted(
+            _escrowId,
+            _index,
+            m.workRevision,
+            _workHash,
+            _workURI,
+            block.timestamp
+        );
     }
+
+    // =============================================================
+    //                    REQUEST REVISION (client)
+    // =============================================================
+
+    function requestRevision(
+        uint256 _escrowId,
+        uint256 _index
+    )
+        external
+        onlyClient(_escrowId)
+        inState(_escrowId, EscrowState.InProgress)
+        notPaused
+    {
+        Milestone storage m = escrows[_escrowId].milestones[_index];
+        require(m.workRevision > 0, "No work submitted");
+        require(!_isReleased(m), "Released");
+        require(!_isDisputed(m), "Disputed");
+        require(!_isRevisionPending(m), "Revision already pending");
+        require(m.workRevision < MAX_REVISIONS, "Max revisions reached");
+
+        m.flags |= F_REVISION_PENDING;
+        m.revisionDeadline = block.timestamp + REVISION_RESPONSE_WINDOW;
+
+        emit RevisionRequested(
+            _escrowId,
+            _index,
+            m.workRevision,
+            m.revisionDeadline,
+            block.timestamp
+        );
+    }
+
+    // =============================================================
+    //                    FORFEIT REVISION (client, post-timeout)
+    // =============================================================
+    //
+    // If the freelancer fails to submit the requested revision before
+    // the deadline, the client may forfeit the revision. The current
+    // submission is then treated as final: normal release/auto-release
+    // rules apply, counting from `workSubmittedAt`.
+
+    function forfeitRevision(
+        uint256 _escrowId,
+        uint256 _index
+    )
+        external
+        onlyClient(_escrowId)
+        inState(_escrowId, EscrowState.InProgress)
+        notPaused
+    {
+        Milestone storage m = escrows[_escrowId].milestones[_index];
+        require(_isRevisionPending(m), "No revision pending");
+        require(block.timestamp > m.revisionDeadline, "Deadline not passed");
+
+        m.flags &= ~F_REVISION_PENDING;
+        m.flags |= F_REVISION_EXPIRED;
+        m.revisionDeadline = 0;
+
+        emit RevisionForfeited(
+            _escrowId,
+            _index,
+            m.workRevision,
+            block.timestamp
+        );
+    }
+
+    // =============================================================
+    //                    RELEASE / AUTO-RELEASE
+    // =============================================================
 
     function releaseMilestone(
         uint256 _escrowId,
@@ -276,11 +420,12 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         EscrowDetails storage escrow = escrows[_escrowId];
         Milestone storage m = escrow.milestones[_index];
 
-        require(!m.isReleased, "Milestone already released");
-        require(!m.isDisputed, "Milestone is disputed");
-        require(m.workSubmittedAt > 0, "Work not submitted yet");
+        require(!_isReleased(m), "Released");
+        require(!_isDisputed(m), "Disputed");
+        require(!_isRevisionPending(m), "Revision pending");
+        require(m.workRevision > 0, "No work submitted");
         require(
-            block.timestamp >= m.workSubmittedAt + 7 days,
+            block.timestamp >= m.workSubmittedAt + CLIENT_REVIEW_WINDOW,
             "7-day review not finished"
         );
 
@@ -290,19 +435,54 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
     function autoReleaseMilestone(
         uint256 _escrowId,
         uint256 _index
-    ) external nonReentrant notPaused {
+    )
+        external
+        inState(_escrowId, EscrowState.InProgress)
+        nonReentrant
+        notPaused
+    {
         EscrowDetails storage escrow = escrows[_escrowId];
         Milestone storage m = escrow.milestones[_index];
 
-        require(!m.isReleased, "Milestone already released");
-        require(!m.isDisputed, "Milestone is disputed");
-        require(m.workSubmittedAt > 0, "Work not submitted");
+        require(!_isReleased(m), "Released");
+        require(!_isDisputed(m), "Disputed");
+        require(!_isRevisionPending(m), "Revision pending");
+        require(m.workRevision > 0, "No work submitted");
         require(
-            block.timestamp >= m.workSubmittedAt + 14 days,
-            "14-day auto-release not passed"
+            block.timestamp >= m.workSubmittedAt + AUTO_RELEASE_WINDOW,
+            "14-day window not passed"
         );
 
         _processRelease(_escrowId, _index, escrow.freelancer);
+    }
+
+    // =============================================================
+    //                INTERNAL: SHARE ACCOUNTING + RELEASE
+    // =============================================================
+
+    function _isFinalUnreleasedMilestone(
+        uint256 _escrowId,
+        uint256 _index
+    ) internal view returns (bool) {
+        EscrowDetails storage escrow = escrows[_escrowId];
+        for (uint256 i = 0; i < escrow.milestones.length; i++) {
+            if (i == _index) continue;
+            Milestone storage other = escrow.milestones[i];
+            if (!_isReleased(other) && !_isDisputed(other)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function _sharesToWithdraw(
+        uint256 _escrowId,
+        uint256 _principal,
+        bool _isFinal
+    ) internal view returns (uint256) {
+        EscrowDetails storage escrow = escrows[_escrowId];
+        if (_isFinal) return escrow.scaledATokenShares;
+        return (escrow.scaledATokenShares * _principal) / escrow.totalAmount;
     }
 
     function _processRelease(
@@ -313,49 +493,34 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         EscrowDetails storage escrow = escrows[_escrowId];
         Milestone storage m = escrow.milestones[_index];
 
-        m.isReleased = true;
+        m.flags |= F_RELEASED;
+        m.flags &= ~F_REVISION_PENDING;
+
         uint256 principal = m.amount;
         uint256 yieldEarned = 0;
 
         if (escrow.yieldActive && escrow.scaledATokenShares > 0) {
-            uint256 aggregateBalance = aToken.balanceOf(address(this));
-            uint256 sharesToWithdraw = (escrow.scaledATokenShares * principal) /
-                escrow.totalAmount;
-            uint256 escrowValue = (aggregateBalance * sharesToWithdraw) /
-                totalScaledATokenShares;
-            if (escrowValue < principal) escrowValue = principal;
-
-            uint256 withdrawn = yieldStrategy.withdraw(
-                address(stablecoin),
-                escrowValue,
-                address(this)
+            (uint256 shares, uint256 yieldOut) = _withdrawShares(
+                _escrowId,
+                _index,
+                principal
             );
-            yieldEarned = withdrawn > principal ? withdrawn - principal : 0;
-
-            escrow.scaledATokenShares -= sharesToWithdraw;
-            totalScaledATokenShares -= sharesToWithdraw;
+            yieldEarned = yieldOut;
+            escrow.scaledATokenShares -= shares;
+            totalScaledATokenShares -= shares;
             totalYieldPrincipal -= principal;
             escrow.totalAmount -= principal;
         }
 
-        uint256 freelancerBonus = (yieldEarned * 70) / 100;
+        uint256 freelancerBonus = (yieldEarned * FREELANCER_YIELD_BPS) /
+            BPS_DENOMINATOR;
         uint256 clientDiscount = yieldEarned - freelancerBonus;
 
         stablecoin.safeTransfer(_recipient, principal + freelancerBonus);
         if (clientDiscount > 0)
             stablecoin.safeTransfer(escrow.client, clientDiscount);
 
-        bool allDone = true;
-        for (uint256 i = 0; i < escrow.milestones.length; i++) {
-            if (
-                !escrow.milestones[i].isReleased &&
-                !escrow.milestones[i].isDisputed
-            ) {
-                allDone = false;
-                break;
-            }
-        }
-        if (allDone) escrow.state = EscrowState.Released;
+        if (_allReleased(escrow)) escrow.state = EscrowState.Released;
 
         emit MilestoneReleased(
             _escrowId,
@@ -366,19 +531,58 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         );
     }
 
+    function _withdrawShares(
+        uint256 _escrowId,
+        uint256 _index,
+        uint256 _principal
+    ) internal returns (uint256 shares, uint256 yieldEarned) {
+        EscrowDetails storage escrow = escrows[_escrowId];
+        bool isFinal = _isFinalUnreleasedMilestone(_escrowId, _index);
+        shares = _sharesToWithdraw(_escrowId, _principal, isFinal);
+
+        uint256 aggregate = aToken.balanceOf(address(this));
+        uint256 value = (aggregate * shares) / totalScaledATokenShares;
+        if (value < _principal) value = _principal;
+
+        uint256 withdrawn = IAavePool(escrow.yieldStrategy).withdraw(
+            address(stablecoin),
+            value,
+            address(this)
+        );
+        yieldEarned = withdrawn > _principal ? withdrawn - _principal : 0;
+    }
+
+    function _allReleased(
+        EscrowDetails storage escrow
+    ) internal view returns (bool) {
+        for (uint256 i = 0; i < escrow.milestones.length; i++) {
+            if (!_isReleased(escrow.milestones[i])) return false;
+        }
+        return true;
+    }
+
+    // =============================================================
+    //                    DISPUTES
+    // =============================================================
+
     function raiseDispute(
         uint256 _escrowId,
         uint256 _index
     ) external inState(_escrowId, EscrowState.InProgress) notPaused {
         EscrowDetails storage escrow = escrows[_escrowId];
         Milestone storage m = escrow.milestones[_index];
+
         require(
             msg.sender == escrow.client || msg.sender == escrow.freelancer,
             "Not involved"
         );
-        require(!m.isReleased, "Milestone already released");
+        require(!_isReleased(m), "Released");
+        require(!_isDisputed(m), "Already disputed");
+        require(m.workRevision > 0, "No work submitted");
 
-        m.isDisputed = true;
+        m.flags |= F_DISPUTED;
+        m.flags &= ~F_REVISION_PENDING;
+
         emit DisputeRaised(_escrowId, _index, msg.sender);
     }
 
@@ -396,54 +600,40 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         EscrowDetails storage escrow = escrows[_escrowId];
         Milestone storage m = escrow.milestones[_index];
 
-        require(m.isDisputed, "Milestone not disputed");
+        require(_isDisputed(m), "Not disputed");
         require(
             _winner == escrow.client || _winner == escrow.freelancer,
-            "Winner must be client or freelancer"
+            "Invalid winner"
         );
 
-        m.isDisputed = false;
-        m.isReleased = true;
+        m.flags &= ~F_DISPUTED;
+        m.flags |= F_RELEASED;
 
         uint256 principal = m.amount;
         uint256 yieldEarned = 0;
 
         if (escrow.yieldActive && escrow.scaledATokenShares > 0) {
-            uint256 aggregateBalance = aToken.balanceOf(address(this));
-            uint256 sharesToWithdraw = (escrow.scaledATokenShares * principal) /
-                escrow.totalAmount;
-            uint256 escrowValue = (aggregateBalance * sharesToWithdraw) /
-                totalScaledATokenShares;
-            if (escrowValue < principal) escrowValue = principal;
-
-            uint256 withdrawn = yieldStrategy.withdraw(
-                address(stablecoin),
-                escrowValue,
-                address(this)
+            (uint256 shares, uint256 yieldOut) = _withdrawShares(
+                _escrowId,
+                _index,
+                principal
             );
-            yieldEarned = withdrawn > principal ? withdrawn - principal : 0;
-
-            escrow.scaledATokenShares -= sharesToWithdraw;
-            totalScaledATokenShares -= sharesToWithdraw;
+            yieldEarned = yieldOut;
+            escrow.scaledATokenShares -= shares;
+            totalScaledATokenShares -= shares;
             totalYieldPrincipal -= principal;
             escrow.totalAmount -= principal;
         }
 
-        uint256 arbitratorFee = (yieldEarned * 10) / 100;
+        uint256 arbitratorFee = (yieldEarned * ARBITRATOR_FEE_BPS) /
+            BPS_DENOMINATOR;
         uint256 winnerYield = yieldEarned - arbitratorFee;
 
         stablecoin.safeTransfer(_winner, principal + winnerYield);
         if (arbitratorFee > 0)
             stablecoin.safeTransfer(escrow.arbitrator, arbitratorFee);
 
-        bool allDone = true;
-        for (uint256 i = 0; i < escrow.milestones.length; i++) {
-            if (!escrow.milestones[i].isReleased) {
-                allDone = false;
-                break;
-            }
-        }
-        if (allDone) escrow.state = EscrowState.Released;
+        if (_allReleased(escrow)) escrow.state = EscrowState.Released;
 
         emit DisputeResolved(
             _escrowId,
@@ -454,11 +644,17 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         );
     }
 
+    // =============================================================
+    //                    ADMIN / VIEWS / HELPERS
+    // =============================================================
+
     function pause() external onlyOwner {
         isPaused = true;
+        emit Paused(msg.sender);
     }
     function unpause() external onlyOwner {
         isPaused = false;
+        emit Unpaused(msg.sender);
     }
     function getEscrow(
         uint256 _escrowId
@@ -467,5 +663,46 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
     }
     function getEscrowCount() external view returns (uint256) {
         return escrowCounter;
+    }
+
+    // Public flag helpers so frontends don't need to decode bitfields.
+    function milestoneStatus(
+        uint256 _escrowId,
+        uint256 _index
+    )
+        external
+        view
+        returns (
+            bool released,
+            bool disputed,
+            bool revisionPending,
+            bool revisionExpired
+        )
+    {
+        Milestone storage m = escrows[_escrowId].milestones[_index];
+        return (
+            _isReleased(m),
+            _isDisputed(m),
+            _isRevisionPending(m),
+            _isRevisionExpired(m)
+        );
+    }
+
+    // ---------- flag helpers ----------
+    function _isReleased(Milestone storage m) internal view returns (bool) {
+        return m.flags & F_RELEASED != 0;
+    }
+    function _isDisputed(Milestone storage m) internal view returns (bool) {
+        return m.flags & F_DISPUTED != 0;
+    }
+    function _isRevisionPending(
+        Milestone storage m
+    ) internal view returns (bool) {
+        return m.flags & F_REVISION_PENDING != 0;
+    }
+    function _isRevisionExpired(
+        Milestone storage m
+    ) internal view returns (bool) {
+        return m.flags & F_REVISION_EXPIRED != 0;
     }
 }

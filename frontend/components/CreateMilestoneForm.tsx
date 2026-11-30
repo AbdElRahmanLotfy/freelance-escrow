@@ -51,6 +51,9 @@ export default function CreateMilestoneForm({
   const { walletProvider } = useAppKitProvider("eip155");
 
   const [loading, setLoading] = useState(false);
+  const [yieldStrategy, setYieldStrategy] = useState(
+    "0x07eA79F68B2B3df564D0A34F8e19D9B1e339814b",
+  );
 
   const [formData, setFormData] = useState({
     projectName: "",
@@ -117,13 +120,13 @@ export default function CreateMilestoneForm({
       });
 
       const tx = await escrow.createEscrow(
-        "Construction Project",
+        formData.projectName,
         formData.freelancer,
         formData.arbitrator,
+        yieldStrategy,
         milestones.map((m) => m.name),
         milestoneAmounts,
       );
-
       await tx.wait();
 
       toast.success("Milestone escrow created!", { id: toastId });
@@ -173,6 +176,23 @@ export default function CreateMilestoneForm({
           placeholder="0x..."
           className="w-full px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
         />
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-300 mb-1">
+          Yield Strategy
+        </label>
+        <select
+          value={yieldStrategy}
+          onChange={(e) => setYieldStrategy(e.target.value)}
+          className="w-full px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100"
+        >
+          <option value="0x07eA79F68B2B3df564D0A34F8e19D9B1e339814b">
+            Earn Yield via Aave V3
+          </option>
+          <option value="0x0000000000000000000000000000000000000000">
+            No Yield (Plain Escrow)
+          </option>
+        </select>
       </div>
 
       <div>
