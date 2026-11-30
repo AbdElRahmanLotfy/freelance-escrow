@@ -5,6 +5,7 @@ import Link from "next/link";
 import ConnectButton from "@/components/ConnectButton";
 import CreateMilestoneForm from "@/components/CreateMilestoneForm";
 import MilestoneList from "@/components/MilestoneList";
+import MilestoneStats from "@/components/MilestoneStats";
 
 export default function MilestonesPage() {
   const refreshRef = useRef<(() => void) | null>(null);
@@ -16,7 +17,6 @@ export default function MilestonesPage() {
   return (
     <main className="min-h-screen bg-gray-950 text-gray-100">
       <div className="container mx-auto px-4 py-8 max-w-6xl">
-        {/* Header */}
         <div className="flex justify-between items-center mb-8">
           <div>
             <div className="flex items-center gap-3">
@@ -40,7 +40,8 @@ export default function MilestonesPage() {
           <ConnectButton />
         </div>
 
-        {/* Create Form */}
+        <MilestoneStats />
+
         <section id="create" className="mb-8">
           <h2 className="text-xl font-semibold text-white mb-4">
             Create New Milestone Escrow
@@ -49,8 +50,6 @@ export default function MilestonesPage() {
             <CreateMilestoneForm onCreated={handleCreated} />
           </div>
         </section>
-
-        {/* Escrow List */}
         <section>
           <h2 className="text-xl font-semibold text-white mb-4">
             Active Milestone Escrows

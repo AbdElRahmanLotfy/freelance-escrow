@@ -17,6 +17,7 @@ const ERC20_ABI = [
 ];
 
 interface Milestone {
+  name: string; // <-- ADDED
   amount: bigint;
   isReleased: boolean;
   workSubmittedAt: bigint;
@@ -25,6 +26,7 @@ interface Milestone {
 
 interface MilestoneCardProps {
   id: number;
+  projectName: string; // <-- ADDED
   client: string;
   freelancer: string;
   arbitrator: string;
@@ -44,31 +46,28 @@ interface EthersError {
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) {
     const ethersError = error as Error & EthersError;
-
     return (
       ethersError.reason ||
       ethersError.shortMessage ||
       ethersError.message ||
-      "Failed to create milestone escrow"
+      "Transaction failed"
     );
   }
-
   if (error && typeof error === "object") {
     const ethersError = error as EthersError;
-
     return (
       ethersError.reason ||
       ethersError.shortMessage ||
       ethersError.message ||
-      "Failed to create milestone escrow"
+      "Transaction failed"
     );
   }
-
-  return "Failed to create milestone escrow";
+  return "Transaction failed";
 }
 
 export default function MilestoneCard({
   id,
+  projectName,
   client,
   freelancer,
   arbitrator,
@@ -228,9 +227,7 @@ export default function MilestoneCard({
       }
     } catch (error: unknown) {
       console.error("Transaction failed:", error);
-      toast.error(getErrorMessage(error), {
-        id: toastId,
-      });
+      toast.error(getErrorMessage(error), { id: toastId });
     } finally {
       setLoading(false);
       setLoadingAction(null);
@@ -248,7 +245,8 @@ export default function MilestoneCard({
       <div className="flex justify-between items-start mb-4">
         <div>
           <h3 className="text-lg font-semibold text-white">
-            Milestone Escrow #{id}
+            {projectName || `Milestone Escrow #${id}`}{" "}
+            {/* <-- Uses projectName */}
           </h3>
           <span
             className={`inline-block mt-1 px-3 py-1 rounded-full text-xs font-medium ${
@@ -322,7 +320,7 @@ export default function MilestoneCard({
             >
               <div className="flex justify-between items-center mb-2">
                 <span className="text-sm font-medium text-white">
-                  Milestone {i + 1}
+                  {m.name || `Milestone ${i + 1}`} {/* <-- Uses m.name */}
                 </span>
                 <span className="text-sm font-mono text-blue-300">
                   {formatUSDC(m.amount)} USDC

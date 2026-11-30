@@ -35,6 +35,7 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
     }
 
     struct Milestone {
+        string name;
         uint256 amount;
         bool isReleased;
         uint256 workSubmittedAt;
@@ -42,6 +43,7 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
     }
 
     struct EscrowDetails {
+        string projectName;
         address client;
         address freelancer;
         address arbitrator;
@@ -141,8 +143,10 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
     }
 
     function createEscrow(
+        string calldata _projectName,
         address _freelancer,
         address _arbitrator,
+        string[] calldata _milestoneNames,
         uint256[] calldata _milestoneAmounts
     ) external notPaused {
         require(_freelancer != address(0), "Invalid freelancer");
@@ -152,6 +156,10 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
             _milestoneAmounts.length > 0,
             "Must have at least one milestone"
         );
+        require(
+            _milestoneNames.length == _milestoneAmounts.length,
+            "Names and amounts length mismatch"
+        );
 
         uint256 total = 0;
         for (uint256 i = 0; i < _milestoneAmounts.length; i++) {
@@ -160,6 +168,7 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
         }
 
         EscrowDetails storage escrow = escrows[escrowCounter];
+        escrow.projectName = _projectName;
         escrow.client = msg.sender;
         escrow.freelancer = _freelancer;
         escrow.arbitrator = _arbitrator;
@@ -168,7 +177,13 @@ contract MilestoneEscrow is Ownable2Step, ReentrancyGuard {
 
         for (uint256 i = 0; i < _milestoneAmounts.length; i++) {
             escrow.milestones.push(
-                Milestone(_milestoneAmounts[i], false, 0, false)
+                Milestone({
+                    name: _milestoneNames[i],
+                    amount: _milestoneAmounts[i],
+                    isReleased: false,
+                    workSubmittedAt: 0,
+                    isDisputed: false
+                })
             );
         }
 

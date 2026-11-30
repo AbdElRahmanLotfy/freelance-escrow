@@ -53,18 +53,25 @@ export default function CreateMilestoneForm({
   const [loading, setLoading] = useState(false);
 
   const [formData, setFormData] = useState({
+    projectName: "",
     freelancer: "",
     arbitrator: "",
   });
 
-  const [milestones, setMilestones] = useState<{ amount: string }[]>([
-    { amount: "" },
-  ]);
+  const [milestones, setMilestones] = useState<
+    { name: string; amount: string }[]
+  >([{ name: "", amount: "" }]);
 
   const addMilestone = () => {
-    setMilestones((prev) => [...prev, { amount: "" }]);
+    setMilestones((prev) => [...prev, { amount: "", name: "" }]);
   };
-
+  const updateMilestoneName = (index: number, name: string) => {
+    setMilestones((prev) =>
+      prev.map((milestone, i) =>
+        i === index ? { ...milestone, name } : milestone,
+      ),
+    );
+  };
   const removeMilestone = (index: number) => {
     setMilestones((prev) => prev.filter((_, i) => i !== index));
   };
@@ -110,8 +117,10 @@ export default function CreateMilestoneForm({
       });
 
       const tx = await escrow.createEscrow(
+        "Construction Project",
         formData.freelancer,
         formData.arbitrator,
+        milestones.map((m) => m.name),
         milestoneAmounts,
       );
 
@@ -120,11 +129,12 @@ export default function CreateMilestoneForm({
       toast.success("Milestone escrow created!", { id: toastId });
 
       setFormData({
+        projectName: "",
         freelancer: "",
         arbitrator: "",
       });
 
-      setMilestones([{ amount: "" }]);
+      setMilestones([{ amount: "", name: "" }]);
 
       onCreated();
     } catch (error: unknown) {
@@ -188,27 +198,39 @@ export default function CreateMilestoneForm({
         </h3>
 
         {milestones.map((m, i) => (
-          <div key={i} className="flex gap-2 mb-2">
+          <div
+            key={i}
+            className="flex flex-col gap-2 mb-4 p-4 border border-gray-700 rounded-lg"
+          >
             <input
-              type="number"
-              min="0.000001"
-              step="0.000001"
+              type="text"
               required
-              value={m.amount}
-              onChange={(e) => updateMilestone(i, e.target.value)}
-              placeholder={`Milestone ${i + 1} amount`}
-              className="flex-1 px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              value={m.name}
+              onChange={(e) => updateMilestoneName(i, e.target.value)}
+              placeholder={`Milestone ${i + 1} Name (e.g., Concept Design)`}
+              className="w-full px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
-
-            {milestones.length > 1 && (
-              <button
-                type="button"
-                onClick={() => removeMilestone(i)}
-                className="px-3 py-2 bg-red-600 text-white text-sm rounded-lg hover:bg-red-700"
-              >
-                ✕
-              </button>
-            )}
+            <div className="flex gap-2">
+              <input
+                type="number"
+                min="0.000001"
+                step="0.000001"
+                required
+                value={m.amount}
+                onChange={(e) => updateMilestone(i, e.target.value)}
+                placeholder={`Milestone ${i + 1} amount (USDC)`}
+                className="flex-1 px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+              {milestones.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => removeMilestone(i)}
+                  className="px-3 py-2 bg-red-600 text-white text-sm rounded-lg hover:bg-red-700"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
           </div>
         ))}
 

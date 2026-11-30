@@ -4,6 +4,7 @@ import hre from "hardhat";
 import { getAddress, parseUnits, type Address } from "viem";
 
 interface Milestone {
+  name: string;
   amount: bigint;
   isReleased: boolean;
   workSubmittedAt: bigint;
@@ -11,6 +12,7 @@ interface Milestone {
 }
 
 interface EscrowDetails {
+  projectName: string;
   client: Address;
   freelancer: Address;
   arbitrator: Address;
@@ -82,6 +84,7 @@ describe("EscrowWithYield (Milestones)", async function () {
   async function createAndFundEscrow(
     fixture: Awaited<ReturnType<typeof deployEscrowFixture>>,
     milestoneAmounts: bigint[],
+    milestoneNames: string[] = ["Milestone 1", "Milestone 2"],
     freelancerAddress?: Address,
   ) {
     const { escrow, mockUSDC, client, freelancer, arbitrator } = fixture;
@@ -94,7 +97,13 @@ describe("EscrowWithYield (Milestones)", async function () {
     }
 
     await escrow.write.createEscrow(
-      [hiredFreelancer, arbitrator.account.address, milestoneAmounts],
+      [
+        "Test Project",
+        hiredFreelancer,
+        arbitrator.account.address,
+        milestoneNames,
+        milestoneAmounts,
+      ],
       { account: client.account },
     );
 
@@ -130,14 +139,18 @@ describe("EscrowWithYield (Milestones)", async function () {
 
     await escrow.write.createEscrow(
       [
+        "Cairo Tower Phase 1",
         freelancer.account.address,
         arbitrator.account.address,
+        ["Concept Design", "Detailed Design"],
         [USDC("300"), USDC("700")],
       ],
       { account: client.account },
     );
 
     const details = (await escrow.read.getEscrow([0n])) as EscrowDetails;
+    assert.equal(details.projectName, "Cairo Tower Phase 1");
+    assert.equal(details.milestones[0].name, "Concept Design");
 
     assert.equal(
       getAddress(details.client),
@@ -147,7 +160,7 @@ describe("EscrowWithYield (Milestones)", async function () {
     assert.equal(details.milestones.length, 2);
     assert.equal(details.milestones[0].amount, USDC("300"));
     assert.equal(details.milestones[1].amount, USDC("700"));
-    assert.equal(details.state, 0); // Created
+    assert.equal(details.state, 0);
   });
 
   // =============================================================

@@ -12,6 +12,28 @@ interface CreateEscrowFormProps {
   onCreated: () => void;
 }
 
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    const reason =
+      "reason" in error && typeof error.reason === "string"
+        ? error.reason
+        : undefined;
+
+    return reason || error.message;
+  }
+
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "reason" in error &&
+    typeof error.reason === "string"
+  ) {
+    return error.reason;
+  }
+
+  return "Transaction failed";
+}
+
 export default function CreateEscrowForm({ onCreated }: CreateEscrowFormProps) {
   const { address, isConnected } = useAppKitAccount();
   const { walletProvider } = useAppKitProvider("eip155");
@@ -49,9 +71,9 @@ export default function CreateEscrowForm({ onCreated }: CreateEscrowFormProps) {
 
       setFormData({ freelancer: "", arbitrator: "", duration: "7" });
       onCreated();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(error);
-      toast.error(error.reason || error.message || "Failed to create escrow", {
+      toast.error(getErrorMessage(error) || "Failed to create escrow", {
         id: toastId,
       });
     } finally {

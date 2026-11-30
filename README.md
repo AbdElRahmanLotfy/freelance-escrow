@@ -16,10 +16,10 @@ We have completed the core MVP and deployed two distinct, battle-tested smart co
 
 ### **Deployed Smart Contracts (Base Sepolia)**
 
-| Contract                     | Address                                      | Explorer                                                                                         |
-| :--------------------------- | :------------------------------------------- | :----------------------------------------------------------------------------------------------- |
-| **EscrowWithYield** (Single) | `0x86be0245212EDc8CCf29acdA144bc14d70db9b42` | [BaseScan](https://sepolia.basescan.org/address/0x86be0245212EDc8CCf29acdA144bc14d70db9b42#code) |
-| **MilestoneEscrow**          | `0x2b2968551B5B669A2205d755aeAb025f8af209Bc` | [BaseScan](https://sepolia.basescan.org/address/0x2b2968551B5B669A2205d755aeAb025f8af209Bc#code) |
+| Contract            | Address                                      | BaseScan                                                                                     | Sourcify                                                                                     |
+| :------------------ | :------------------------------------------- | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
+| **EscrowWithYield** | `0x86be0245212EDc8CCf29acdA144bc14d70db9b42` | [View](https://sepolia.basescan.org/address/0x86be0245212EDc8CCf29acdA144bc14d70db9b42#code) | [View](https://sourcify.dev/server/repo-ui/84532/0x86be0245212EDc8CCf29acdA144bc14d70db9b42) |
+| **MilestoneEscrow** | `0x8F161EcE1E273c47327F24C618B0651f2a0de29c` | [View](https://sepolia.basescan.org/address/0x8F161EcE1E273c47327F24C618B0651f2a0de29c#code) | [View](https://sourcify.dev/server/repo-ui/84532/0x8F161EcE1E273c47327F24C618B0651f2a0de29c) |
 
 ---
 
@@ -37,9 +37,15 @@ Instead of leaving project funds idle, the escrow automatically routes them to *
 - **30% of the yield** goes back to the client as a discount.
 - _Principal is always 100% preserved._
 
-### 3. Milestone Workflows
+### 3. Milestone Workflows (For BIM & Construction)
 
-We have built a second, specialized contract for complex projects. The `MilestoneEscrow` allows a project to be split into multiple stages (e.g., Concept Design, Detailed Design, LOD400). Each stage has its own funding amount, work submission, and release logic.
+We have built a second, specialized contract for complex projects. The `MilestoneEscrow` allows a project to be split into multiple stages (e.g., Concept Design, Detailed Design, LOD400). Each stage has its own:
+
+- **Name** (e.g., "Concept Design").
+- **Amount** (e.g., 30 USDC).
+- **Work Submission** (by contractor).
+- **Release** (by client).
+- **Dispute** (by either party).
 
 ---
 
@@ -56,8 +62,8 @@ We have built a second, specialized contract for complex projects. The `Mileston
 ### **Testing & Security**
 
 - **30 Automated Tests Passing:**
-  - 21 tests for the single-release escrow (covering 1 wei rounding, access control, pause).
-  - 9 tests for the milestone escrow (covering partial releases, auto-release, disputes).
+  - 21 tests for the single-release escrow.
+  - 9 tests for the milestone escrow (covering partial releases, auto-release, and disputes).
 - **Static Analysis:** Slither run with **0 findings** (OpenZeppelin and Mock contracts excluded).
 - **Audit Ready:** See [`AUDIT.md`](./AUDIT.md) for scope, trust assumptions, and invariants.
 
@@ -99,13 +105,12 @@ cd ..
 **Root `.env`:**
 
 ```env
-SEPOLIA_RPC_URL=https://eth-sepolia.g.alchemy.com/v2/alch_YOUR_KEY
+SEPOLIA_RPC_URL=https://eth-sepolia.g.alchemy.com/v2/YOUR_KEY
 BASE_SEPOLIA_RPC_URL=https://base-sepolia.g.alchemy.com/v2/YOUR_KEY
-ARBITRUM_RPC_URL=https://arb-sepolia.g.alchemy.com/v2/alch_YOUR_KEY
 SEPOLIA_PRIVATE_KEY=0xyour_private_key
 ETHERSCAN_API_KEY=your_etherscan_key
 ESCROW_ADDRESS=0x86be0245212EDc8CCf29acdA144bc14d70db9b42
-MILESTONE_ESCROW_ADDRESS=0x2b2968551B5B669A2205d755aeAb025f8af209Bc
+MILESTONE_ESCROW_ADDRESS=0x8F161EcE1E273c47327F24C618B0651f2a0de29c
 ```
 
 **Frontend `.env.local`:**
@@ -113,7 +118,7 @@ MILESTONE_ESCROW_ADDRESS=0x2b2968551B5B669A2205d755aeAb025f8af209Bc
 ```env
 NEXT_PUBLIC_PROJECT_ID=your_walletconnect_project_id
 NEXT_PUBLIC_ESCROW_ADDRESS=0x86be0245212EDc8CCf29acdA144bc14d70db9b42
-NEXT_PUBLIC_MILESTONE_ESCROW_ADDRESS=0x2b2968551B5B669A2205d755aeAb025f8af209Bc
+NEXT_PUBLIC_MILESTONE_ESCROW_ADDRESS=0x8F161EcE1E273c47327F24C618B0651f2a0de29c
 NEXT_PUBLIC_USDC_ADDRESS=0x036CbD53842c5426634e7929541eC2318f3dCF7e
 NEXT_PUBLIC_CHAIN_ID=84532
 ```
@@ -147,17 +152,19 @@ Open [http://localhost:3000](http://localhost:3000).
 - [x] Dual-route frontend (Single & Milestone).
 - [x] Live testnet deployment on Base Sepolia.
 
-### **Phase 2: Enterprise & Dynamic Adapters 🚧 (In Progress)**
+### **Phase 2: Enterprise Polish 🚧 (In Progress)**
 
-- [ ] **BIM Context:** Add `projectName` and `milestoneName` to the Milestone contract struct.
-- [ ] **Dynamic Adapters:** Allow the client to choose a yield provider (Aave, Compound) or opt-out entirely at escrow creation.
+- [x] **BIM Context:** Added `projectName` and `milestoneName` to the Milestone contract.
+- [ ] **Dynamic Project Name:** Allow the client to input the project name in the form.
 - [ ] **Proof of Work:** Allow freelancers to submit an IPFS hash of the deliverable to the contract.
+- [ ] **Auto-Refresh:** Ensure the UI updates immediately without a manual refresh.
 
 ### **Phase 3: Production & Security 📦 (Planned)**
 
 - [ ] Independent third-party smart contract audit (CertiK / Trail of Bits).
 - [ ] Base Mainnet deployment with capped limits.
 - [ ] Legal review for MENA/BIM pilot launch.
+- [ ] Kleros integration for decentralized arbitration.
 
 ---
 
