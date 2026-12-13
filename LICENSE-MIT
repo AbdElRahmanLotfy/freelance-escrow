@@ -1,0 +1,12 @@
+Copyright (c) 2026 Abdelrahman Lotfy. All rights reserved.
+
+The Solidity contracts under contracts/MilestoneEscrow.sol and
+contracts/EscrowWithYield.sol are source-available for evaluation,
+audit, and review, but are NOT licensed for commercial deployment,
+forking, or redistribution without written permission.
+
+The frontend, tests, mock contracts, and documentation are licensed
+under the MIT License as described in LICENSE-MIT.
+
+For commercial integration, white-label deployment, or licensing
+inquiries, contact abdelrahmannnn11@gmail.com.

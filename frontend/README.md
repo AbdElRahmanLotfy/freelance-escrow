@@ -1,20 +1,22 @@
 # 🏗️ Decentralized Escrow Protocol
 
-**A non-custodial, yield-bearing escrow solution for the next generation of B2B and freelance payments.**
+**A non-custodial, yield-bearing escrow primitive for B2B and freelance payments.**
+
+> The escrow is the product. Yield, dispute resolution, fees, and proof-of-delivery are pluggable modules the parties select per deal — not features the protocol imposes.
 
 ---
 
-## 📍 Current Checkpoint (MVP + Enterprise Polish)
+## 📍 Current Checkpoint
 
-We have completed the core MVP and the Enterprise Polish phase. We now have two distinct, battle-tested smart contracts deployed on the **Base Sepolia Testnet**. The platform is live and functional, demonstrating the mechanics of trustless payments, real DeFi yield generation, and cryptographically verifiable deliverables.
+Two contracts deployed and verified on **Base Sepolia**. 46 passing tests. This is a working demo, not a production system — see [Status & Limitations](#-status--limitations).
 
 ### **Live Links**
 
 - **Live Demo:** [https://freelance-escrow-rose.vercel.app](https://freelance-escrow-rose.vercel.app)
-- **Single Escrow UI:** `/` (For freelance/DAO payments)
-- **Milestone Escrow UI:** `/milestones` (For BIM/Construction workflows)
+- **Single Escrow UI:** `/`
+- **Milestone Escrow UI:** `/milestones`
 
-### **Deployed Smart Contracts (Base Sepolia)**
+### **Deployed Contracts (Base Sepolia)**
 
 | Contract            | Address                                      | BaseScan                                                                                     | Sourcify                                                                                     |
 | :------------------ | :------------------------------------------- | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
@@ -23,29 +25,55 @@ We have completed the core MVP and the Enterprise Polish phase. We now have two 
 
 ---
 
-## 🎯 What The Product Does
+## 🎯 What The Product Is
 
-### 1. Trustless Payment Guarantee
+### The escrow is the product
 
-The core product is a **non-custodial smart contract escrow**. Funds are locked in code, not with a company. The contract enforces the exact terms of the agreement. Neither the client nor the freelancer can unilaterally move the money; only the smart contract can.
+Everything else is a module the parties choose per deal. The protocol does not decide:
 
-### 2. Dynamic Yield (The Add-on)
+- **which** yield provider funds are routed to,
+- **who** arbitrates disputes,
+- **what** counts as proof of delivery,
+- **what** the yield split and fee model are.
 
-Instead of leaving project funds idle, the escrow automatically routes them to **Aave V3**, a trusted DeFi lending protocol. While the project is being delivered, the locked funds generate yield.
+Those are configuration choices locked in when the escrow is created.
 
-- **70% of the yield** goes to the freelancer as a completion bonus.
-- **30% of the yield** goes back to the client as a discount.
-- _Principal is always 100% preserved._
+### What is locked (trust-minimized)
 
-### 3. Milestone Workflows with Proof-of-Work (For BIM & Construction)
+- **Funds are non-custodial.** They live in the contract, not with us, not with the client, not with the freelancer.
+- **Terms are enforced in code.** Neither party can move the money unilaterally. Release happens against proof; disputes resolve through the chosen arbitrator.
+- **Principal is preserved.** Yield is generated on top; the principal is never at risk from the yield split or fee logic itself.
 
-We have built a second, specialized contract for complex projects. The `MilestoneEscrow` allows a project to be split into multiple stages (e.g., Concept Design, Detailed Design, LOD400). Each stage has its own:
+### The dynamic roles (per escrow)
 
-- **Name** (e.g., "Concept Design").
-- **Amount** (e.g., 30 USDC).
-- **Cryptographic Proof-of-Work**: Freelancers submit a SHA-256 hash of their deliverable (e.g., an IFC file) on-chain, while the file is pinned to IPFS.
-- **Revision Lifecycle**: The client can request revisions (up to 5 times). The freelancer has a 7-day window to submit a new revision before the client can "forfeit" the revision and trigger the standard release.
-- **Release** (by client after 7 days) or **Auto-Release** (permissionless after 14 days).
+| Role                    | What it decides                 | Chosen by                 | In the demo                         |
+| ----------------------- | ------------------------------- | ------------------------- | ----------------------------------- |
+| **Investment provider** | Where idle funds sit (or none)  | Client at creation        | Aave V3 (default)                   |
+| **Arbitrator**          | Who resolves a frozen milestone | Client at creation        | A single nominated wallet (default) |
+| **Proof-of-delivery**   | What counts as "delivered"      | Milestone config          | SHA-256 hash + IPFS URI (default)   |
+| **Yield split**         | How the yield is divided        | Both parties (negotiated) | 70/30 (default)                     |
+| **Protocol fee**        | What the protocol takes         | Integrating platform      | 0% (default)                        |
+
+Today the demo ships with **one default implementation for each role**. The contract's structure already supports swapping them per escrow — `MilestoneEscrow` takes `_yieldStrategy` as a constructor-injected parameter at creation, not a protocol constant.
+
+### The two contracts
+
+**`EscrowWithYield` — single-release.** Client → freelancer, one duration, one release. Used for straightforward gigs and DAO treasury payouts.
+
+**`MilestoneEscrow` — staged.** A project split into milestones, each with its own proof, revision lifecycle, review window, and release. Used for BIM, construction, and multi-stage design work.
+
+### Yield split & fees (the defaults, not the constraints)
+
+- **70%** of generated yield → freelancer (completion bonus)
+- **30%** of generated yield → client (discount)
+- **0%** protocol fee for direct escrows
+- **Principal** → preserved 100%
+
+If the client configures "no yield provider," the escrow runs principal-only. If an integrating platform opts into a fee, it comes from the yield only — never from principal. The split and fee models become fully configurable in Phase 3 (see roadmap).
+
+### Dispute resolution (when a dispute arises)
+
+Either party freezes a milestone. The **arbitrator chosen at escrow creation** decides. The arbitrator receives **10% of the yield only** — never principal. If the chosen arbitrator is a single wallet (as in the demo), that wallet is the sole decision-maker. This is an explicit, configured trust assumption, not a hidden one.
 
 ---
 
@@ -53,28 +81,25 @@ We have built a second, specialized contract for complex projects. The `Mileston
 
 ### **Smart Contracts (Solidity 0.8.28)**
 
-- **Security:** Built with OpenZeppelin `Ownable2Step`, `ReentrancyGuard`, and `SafeERC20`.
-- **Yield Integration:** Uses Aave V3 `supply` and `withdraw` functions.
-- **Accounting:** Tracks **Scaled aToken Shares** to ensure multiple escrows can safely share a single Aave position without corrupting the yield math. Includes a final-milestone rounding sweep to prevent dust from being trapped in the contract.
-- **State Machine:** `Created` → `InProgress` → `Released` / `Refunded` / `Disputed`.
-- **Auto-Release:** Milestones automatically release to the contractor 14 days after work submission if the client does not approve or dispute.
-- **Revision Guardrails:** A client-requested revision blocks the auto-release timer, protecting the client from paying for an outdated submission while the freelancer is working on an update.
+- **Security:** OpenZeppelin `Ownable2Step`, `ReentrancyGuard`, `SafeERC20`.
+- **Yield:** Supply/withdraw against the configured provider (Aave V3 in the demo).
+- **Accounting:** Scaled aToken shares so multiple escrows share one provider position without corrupting yield math. Final-milestone rounding sweep prevents dust from being trapped.
+- **State machine:** `Created` → `InProgress` → `Released` / `Refunded` / `Disputed`.
+- **Revision lifecycle (milestone):** Client can request up to 5 revisions. Freelancer has a 7-day window per request. If missed, the client can forfeit the revision and the original submission becomes final.
+- **Time windows (milestone):** 7-day client review before release, 14-day permissionless auto-release. A pending revision blocks both.
 
 ### **Testing & Security**
 
-- **46 Automated Tests Passing:**
-  - 21 tests for the single-release escrow.
-  - 25 tests for the milestone escrow (covering partial releases, auto-release, disputes, hash submissions, revision lifecycles, forfeiture timeouts, and rounding sweeps).
-- **Static Analysis:** Slither run with **0 findings** (OpenZeppelin and Mock contracts excluded).
-- **Audit Ready:** See [`AUDIT.md`](./AUDIT.md) for scope, trust assumptions, and invariants.
+- **46 automated tests** — 21 single-release, 25 milestone (partial releases, auto-release, disputes, hash submissions, revision lifecycles, forfeiture timeouts, rounding sweeps).
+- **Slither:** 0 findings (OpenZeppelin and mocks excluded).
+- **Not yet audited.** See [Status & Limitations](#-status--limitations).
 
 ### **Frontend (Next.js 16 + Reown AppKit)**
 
-- **Wallet Connection:** Reown AppKit (WalletConnect v2).
-- **Network:** Base Sepolia Testnet (Chain ID 84532).
-- **UI:** Dark-mode, enterprise-ready interface with dynamic toast notifications, loading skeletons, and copyable addresses.
-- **State Management:** Auto-polls every 15 seconds and updates immediately after successful transactions.
-- **File Uploads:** Client-side SHA-256 hashing and Pinata IPFS integration (see [`docs/pow-frontend.md`](./docs/pow-frontend.md) for integration details).
+- Wallet connection via Reown AppKit (WalletConnect v2).
+- Base Sepolia (Chain ID 84532).
+- Client-side SHA-256 + Pinata IPFS for proof-of-work submission.
+- Polling + post-tx refresh.
 
 ---
 
@@ -84,20 +109,13 @@ We have built a second, specialized contract for complex projects. The `Mileston
 
 - Node.js v22.13.0+
 - pnpm
-- MetaMask (connected to Base Sepolia)
+- MetaMask on Base Sepolia
 
 ### Installation
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/AbdElRahmanLotfy/freelance-escrow.git
 cd freelance-escrow
-
-# 2. Install backend dependencies
 pnpm install
-
-# 3. Install frontend dependencies
-cd frontend
-pnpm install
-cd ..
+cd frontend && pnpm install && cd ..
 ```

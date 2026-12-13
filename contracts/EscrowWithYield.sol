@@ -1,4 +1,11 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: UNLICENSED
+
+// ─────────────────────────────────────────────────────────────
+//  Copyright (c) 2026 Abdelrahman Lotfy. All rights reserved.
+//  Source-available for evaluation and audit only.
+//  Commercial deployment requires written permission.
+//  See NOTICE for licensing terms.
+// ─────────────────────────────────────────────────────────────
 pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
