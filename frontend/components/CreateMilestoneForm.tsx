@@ -12,38 +12,6 @@ interface CreateMilestoneFormProps {
   onCreated: () => void;
 }
 
-interface EthersError {
-  reason?: string;
-  shortMessage?: string;
-  message?: string;
-}
-
-function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    const ethersError = error as Error & EthersError;
-
-    return (
-      ethersError.reason ||
-      ethersError.shortMessage ||
-      ethersError.message ||
-      "Failed to create milestone escrow"
-    );
-  }
-
-  if (error && typeof error === "object") {
-    const ethersError = error as EthersError;
-
-    return (
-      ethersError.reason ||
-      ethersError.shortMessage ||
-      ethersError.message ||
-      "Failed to create milestone escrow"
-    );
-  }
-
-  return "Failed to create milestone escrow";
-}
-
 export default function CreateMilestoneForm({
   onCreated,
 }: CreateMilestoneFormProps) {
@@ -65,44 +33,30 @@ export default function CreateMilestoneForm({
     { name: string; amount: string }[]
   >([{ name: "", amount: "" }]);
 
-  const addMilestone = () => {
-    setMilestones((prev) => [...prev, { amount: "", name: "" }]);
-  };
-  const updateMilestoneName = (index: number, name: string) => {
+  const addMilestone = () =>
+    setMilestones((prev) => [...prev, { name: "", amount: "" }]);
+  const updateMilestoneName = (index: number, name: string) =>
     setMilestones((prev) =>
-      prev.map((milestone, i) =>
-        i === index ? { ...milestone, name } : milestone,
-      ),
+      prev.map((m, i) => (i === index ? { ...m, name } : m)),
     );
-  };
-  const removeMilestone = (index: number) => {
+  const updateMilestone = (index: number, amount: string) =>
+    setMilestones((prev) =>
+      prev.map((m, i) => (i === index ? { ...m, amount } : m)),
+    );
+  const removeMilestone = (index: number) =>
     setMilestones((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  const updateMilestone = (index: number, amount: string) => {
-    setMilestones((prev) =>
-      prev.map((milestone, i) =>
-        i === index ? { ...milestone, amount } : milestone,
-      ),
-    );
-  };
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-
     if (!walletProvider || !address) {
       toast.error("Please connect your wallet");
       return;
     }
-
     const toastId = toast.loading("Creating milestone escrow...");
-
     try {
       setLoading(true);
-
       const provider = getBrowserProvider(walletProvider);
       const signer = await provider.getSigner();
-
       const escrow = new Contract(
         MILESTONE_ESCROW_ADDRESS,
         MilestoneEscrowABI.abi,
@@ -111,11 +65,9 @@ export default function CreateMilestoneForm({
 
       const milestoneAmounts = milestones.map((m) => {
         const amount = Number(m.amount);
-
         if (!Number.isFinite(amount) || amount <= 0) {
           throw new Error("Please enter valid milestone amounts");
         }
-
         return BigInt(Math.round(amount * 1_000_000));
       });
 
@@ -130,20 +82,13 @@ export default function CreateMilestoneForm({
       await tx.wait();
 
       toast.success("Milestone escrow created!", { id: toastId });
-
-      setFormData({
-        projectName: "",
-        freelancer: "",
-        arbitrator: "",
-      });
-
-      setMilestones([{ amount: "", name: "" }]);
-
+      setFormData({ projectName: "", freelancer: "", arbitrator: "" });
+      setMilestones([{ name: "", amount: "" }]);
       onCreated();
     } catch (error: unknown) {
       console.error("Failed to create milestone escrow:", error);
-
-      toast.error(getErrorMessage(error), {
+      const err = error as { reason?: string; message?: string };
+      toast.error(err.reason || err.message || "Transaction failed", {
         id: toastId,
       });
     } finally {
@@ -163,9 +108,24 @@ export default function CreateMilestoneForm({
     <form onSubmit={handleSubmit} className="space-y-4">
       <div>
         <label className="block text-sm font-medium text-gray-300 mb-1">
+          Project Name
+        </label>
+        <input
+          type="text"
+          required
+          value={formData.projectName}
+          onChange={(e) =>
+            setFormData({ ...formData, projectName: e.target.value })
+          }
+          placeholder="e.g., Cairo Tower Phase 1"
+          className="w-full px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100"
+        />
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-300 mb-1">
           Freelancer / Contractor Address
         </label>
-
         <input
           type="text"
           required
@@ -174,9 +134,26 @@ export default function CreateMilestoneForm({
             setFormData({ ...formData, freelancer: e.target.value })
           }
           placeholder="0x..."
-          className="w-full px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
+          className="w-full px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100 font-mono text-sm"
         />
       </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-300 mb-1">
+          Arbitrator Address
+        </label>
+        <input
+          type="text"
+          required
+          value={formData.arbitrator}
+          onChange={(e) =>
+            setFormData({ ...formData, arbitrator: e.target.value })
+          }
+          placeholder="0x..."
+          className="w-full px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100 font-mono text-sm"
+        />
+      </div>
+
       <div>
         <label className="block text-sm font-medium text-gray-300 mb-1">
           Yield Strategy
@@ -195,28 +172,10 @@ export default function CreateMilestoneForm({
         </select>
       </div>
 
-      <div>
-        <label className="block text-sm font-medium text-gray-300 mb-1">
-          Arbitrator Address
-        </label>
-
-        <input
-          type="text"
-          required
-          value={formData.arbitrator}
-          onChange={(e) =>
-            setFormData({ ...formData, arbitrator: e.target.value })
-          }
-          placeholder="0x..."
-          className="w-full px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
-        />
-      </div>
-
       <div className="border-t border-gray-800 pt-4">
         <h3 className="text-sm font-medium text-gray-300 mb-3">
           Milestones (USDC)
         </h3>
-
         {milestones.map((m, i) => (
           <div
             key={i}
@@ -228,7 +187,7 @@ export default function CreateMilestoneForm({
               value={m.name}
               onChange={(e) => updateMilestoneName(i, e.target.value)}
               placeholder={`Milestone ${i + 1} Name (e.g., Concept Design)`}
-              className="w-full px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="w-full px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100"
             />
             <div className="flex gap-2">
               <input
@@ -239,7 +198,7 @@ export default function CreateMilestoneForm({
                 value={m.amount}
                 onChange={(e) => updateMilestone(i, e.target.value)}
                 placeholder={`Milestone ${i + 1} amount (USDC)`}
-                className="flex-1 px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="flex-1 px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg text-gray-100"
               />
               {milestones.length > 1 && (
                 <button
@@ -253,7 +212,6 @@ export default function CreateMilestoneForm({
             </div>
           </div>
         ))}
-
         <button
           type="button"
           onClick={addMilestone}

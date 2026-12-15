@@ -17,16 +17,18 @@ const ERC20_ABI = [
 ];
 
 interface Milestone {
-  name: string; // <-- ADDED
+  name: string;
   amount: bigint;
-  isReleased: boolean;
+  flags: number; // Bit-packed: 1=Released, 2=Disputed, 4=RevisionPending, 8=RevisionExpired
+  workRevision: bigint;
+  workHash: string;
   workSubmittedAt: bigint;
-  isDisputed: boolean;
+  revisionDeadline: bigint;
 }
 
 interface MilestoneCardProps {
   id: number;
-  projectName: string; // <-- ADDED
+  projectName: string;
   client: string;
   freelancer: string;
   arbitrator: string;
@@ -65,6 +67,49 @@ function getErrorMessage(error: unknown): string {
   return "Transaction failed";
 }
 
+// Bitflag helpers matching the contract
+const F_RELEASED = 1;
+const F_DISPUTED = 2;
+const F_REVISION_PENDING = 4;
+const F_REVISION_EXPIRED = 8;
+const isReleased = (m: Milestone) => (Number(m.flags) & F_RELEASED) !== 0;
+const isDisputed = (m: Milestone) => (Number(m.flags) & F_DISPUTED) !== 0;
+const isPending = (m: Milestone) =>
+  (Number(m.flags) & F_REVISION_PENDING) !== 0;
+const isExpired = (m: Milestone) =>
+  (Number(m.flags) & F_REVISION_EXPIRED) !== 0;
+
+// SHA-256 hashing in the browser
+async function sha256Hex(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const hashBuf = await crypto.subtle.digest("SHA-256", buf);
+  const bytes = new Uint8Array(hashBuf);
+  return (
+    "0x" +
+    Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
+// Pin to IPFS via Pinata
+async function pinToIPFS(file: File): Promise<string> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("pinataMetadata", JSON.stringify({ name: file.name }));
+  const res = await fetch("https://api.pinata.cloud/pinning/pinFileToIPFS", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.NEXT_PUBLIC_PINATA_JWT}` },
+    body: form,
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`IPFS upload failed: ${errText}`);
+  }
+  const { IpfsHash } = await res.json();
+  return `ipfs://${IpfsHash}`;
+}
+
 export default function MilestoneCard({
   id,
   projectName,
@@ -83,6 +128,9 @@ export default function MilestoneCard({
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
   const [allowance, setAllowance] = useState<bigint>(0n);
   const [usdcBalance, setUsdcBalance] = useState<bigint>(0n);
+  const [selectedFiles, setSelectedFiles] = useState<{
+    [index: number]: File | null;
+  }>({});
 
   const isClient = address?.toLowerCase() === client.toLowerCase();
   const isFreelancer = address?.toLowerCase() === freelancer.toLowerCase();
@@ -91,23 +139,19 @@ export default function MilestoneCard({
   useEffect(() => {
     async function fetchAllowance() {
       if (!walletProvider || !address || state !== 0) return;
-
       try {
         const provider = getBrowserProvider(walletProvider);
         const usdc = new Contract(USDC_ADDRESS, ERC20_ABI, provider);
-
         const [allow, bal] = await Promise.all([
           usdc.allowance(address, MILESTONE_ESCROW_ADDRESS),
           usdc.balanceOf(address),
         ]);
-
         setAllowance(allow);
         setUsdcBalance(bal);
       } catch (err) {
         console.error("Failed to fetch allowance:", err);
       }
     }
-
     fetchAllowance();
   }, [walletProvider, address, state]);
 
@@ -120,22 +164,18 @@ export default function MilestoneCard({
   async function handleApprove() {
     if (!walletProvider) return;
     const toastId = toast.loading("Approving USDC...");
-
     try {
       setLoading(true);
       setLoadingAction("approve");
       const signer = await getSigner();
       const usdc = new Contract(USDC_ADDRESS, ERC20_ABI, signer);
-
       const tx = await usdc.approve(MILESTONE_ESCROW_ADDRESS, MaxUint256);
       await tx.wait();
-
       const newAllowance = await usdc.allowance(
         address,
         MILESTONE_ESCROW_ADDRESS,
       );
       setAllowance(newAllowance);
-
       toast.success("USDC approved!", { id: toastId });
     } catch (error: unknown) {
       console.error("Approval failed:", error);
@@ -149,7 +189,6 @@ export default function MilestoneCard({
   async function handleFund() {
     if (!walletProvider) return;
     const toastId = toast.loading("Funding milestone escrow...");
-
     try {
       setLoading(true);
       setLoadingAction("fund");
@@ -159,10 +198,8 @@ export default function MilestoneCard({
         MilestoneEscrowABI.abi,
         signer,
       );
-
       const tx = await escrow.fundEscrow(id, totalAmount);
       await tx.wait();
-
       toast.success(`Escrow funded!`, { id: toastId });
       onRefresh();
     } catch (error: unknown) {
@@ -174,10 +211,9 @@ export default function MilestoneCard({
     }
   }
 
-  async function executeAction(action: string, milestoneIndex?: number) {
+  async function executeAction(action: string, milestoneIndex: number) {
     if (!walletProvider) return;
     const toastId = toast.loading("Processing transaction...");
-
     try {
       setLoading(true);
       setLoadingAction(action);
@@ -192,9 +228,25 @@ export default function MilestoneCard({
       let successMessage = "Transaction successful!";
 
       switch (action) {
-        case "submitWork":
-          tx = await escrow.submitMilestone(id, milestoneIndex);
-          successMessage = "Work submitted! Client has 14 days to review.";
+        case "submitWork": {
+          const file = selectedFiles[milestoneIndex];
+          if (!file) {
+            throw new Error("Please select a file to submit");
+          }
+          toast.loading("Hashing and uploading to IPFS...", { id: toastId });
+          const hash = await sha256Hex(file);
+          const uri = await pinToIPFS(file);
+          tx = await escrow.submitMilestone(id, milestoneIndex, hash, uri);
+          successMessage = "Work submitted!";
+          break;
+        }
+        case "requestRevision":
+          tx = await escrow.requestRevision(id, milestoneIndex);
+          successMessage = "Revision requested!";
+          break;
+        case "forfeitRevision":
+          tx = await escrow.forfeitRevision(id, milestoneIndex);
+          successMessage = "Revision forfeited!";
           break;
         case "release":
           tx = await escrow.releaseMilestone(id, milestoneIndex);
@@ -237,7 +289,7 @@ export default function MilestoneCard({
   const canFund = isClient && state === 0;
   const hasEnoughAllowance = allowance >= totalAmount;
   const isActive = state === 1;
-  const isReleased = state === 2;
+  const isAllReleased = state === 2;
 
   return (
     <div className="bg-gray-900 border border-gray-800 rounded-xl shadow-lg p-6">
@@ -245,19 +297,18 @@ export default function MilestoneCard({
       <div className="flex justify-between items-start mb-4">
         <div>
           <h3 className="text-lg font-semibold text-white">
-            {projectName || `Milestone Escrow #${id}`}{" "}
-            {/* <-- Uses projectName */}
+            {projectName || `Milestone Escrow #${id}`}
           </h3>
           <span
             className={`inline-block mt-1 px-3 py-1 rounded-full text-xs font-medium ${
-              isReleased
+              isAllReleased
                 ? "bg-green-950/50 text-green-300"
                 : isActive
                   ? "bg-blue-950/50 text-blue-300"
                   : "bg-yellow-950/50 text-yellow-300"
             }`}
           >
-            {isReleased ? "Released" : isActive ? "In Progress" : "Created"}
+            {isAllReleased ? "Released" : isActive ? "In Progress" : "Created"}
           </span>
         </div>
         <div className="text-right">
@@ -294,24 +345,44 @@ export default function MilestoneCard({
       {/* Milestones List */}
       <div className="space-y-3 mb-4">
         {milestones.map((m, i) => {
-          const canSubmit =
+          const released = isReleased(m);
+          const disputed = isDisputed(m);
+          const pending = isPending(m);
+          const expired = isExpired(m);
+          const hasSubmission = Number(m.workRevision) > 0;
+
+          const canSubmitFirst =
             isFreelancer &&
             isActive &&
-            !m.isReleased &&
-            !m.isDisputed &&
-            m.workSubmittedAt === 0n;
+            !released &&
+            !disputed &&
+            !hasSubmission &&
+            !expired;
+          const canSubmitRevision =
+            isFreelancer && isActive && !released && !disputed && pending;
           const canRelease =
             isClient &&
             isActive &&
-            !m.isReleased &&
-            !m.isDisputed &&
-            m.workSubmittedAt > 0n;
+            !released &&
+            !disputed &&
+            hasSubmission &&
+            !pending;
+          const canRequestRevision =
+            isClient &&
+            isActive &&
+            !released &&
+            !disputed &&
+            hasSubmission &&
+            !pending;
+          const canForfeitRevision = isClient && isActive && pending;
+          // FIX: Dispute only allowed if work was submitted
           const canDispute =
             (isClient || isFreelancer) &&
             isActive &&
-            !m.isReleased &&
-            !m.isDisputed;
-          const canResolve = isArbitrator && m.isDisputed;
+            !released &&
+            !disputed &&
+            hasSubmission;
+          const canResolve = isArbitrator && disputed;
 
           return (
             <div
@@ -320,30 +391,73 @@ export default function MilestoneCard({
             >
               <div className="flex justify-between items-center mb-2">
                 <span className="text-sm font-medium text-white">
-                  {m.name || `Milestone ${i + 1}`} {/* <-- Uses m.name */}
+                  {m.name || `Milestone ${i + 1}`}
                 </span>
                 <span className="text-sm font-mono text-blue-300">
                   {formatUSDC(m.amount)} USDC
                 </span>
               </div>
-              <div className="text-xs text-gray-400 mb-2">
-                Status:{" "}
-                {m.isReleased
-                  ? "✅ Released"
-                  : m.isDisputed
-                    ? "⚠️ Disputed"
-                    : m.workSubmittedAt > 0n
-                      ? "⏳ In Review"
-                      : "⏸️ Pending"}
+
+              <div className="text-xs text-gray-400 mb-2 space-y-1">
+                <p>
+                  Status:{" "}
+                  {released
+                    ? "✅ Released"
+                    : disputed
+                      ? "⚠️ Disputed"
+                      : pending
+                        ? "🔄 Revision Pending"
+                        : hasSubmission
+                          ? "⏳ In Review (Rev " + m.workRevision + ")"
+                          : "⏸️ Pending"}
+                </p>
+                {hasSubmission && (
+                  <p className="truncate">
+                    Hash:{" "}
+                    <span className="text-gray-500 font-mono text-xs">
+                      {m.workHash}
+                    </span>
+                  </p>
+                )}
               </div>
+
+              {/* File upload for freelancer */}
+              {(canSubmitFirst || canSubmitRevision) && (
+                <div className="mb-2">
+                  <input
+                    type="file"
+                    onChange={(e) =>
+                      setSelectedFiles((prev) => ({
+                        ...prev,
+                        [i]: e.target.files?.[0] || null,
+                      }))
+                    }
+                    className="text-xs text-gray-300 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-gray-700 file:text-white hover:file:bg-gray-600"
+                  />
+                </div>
+              )}
+
               <div className="flex flex-wrap gap-2">
-                {canSubmit && (
+                {canSubmitFirst && (
                   <button
                     onClick={() => executeAction("submitWork", i)}
-                    disabled={loading}
+                    disabled={loading || !selectedFiles[i]}
                     className="px-3 py-1 text-xs bg-yellow-600 text-white rounded hover:bg-yellow-700 disabled:opacity-50"
                   >
-                    Submit Work
+                    {loadingAction === "submitWork"
+                      ? "Submitting..."
+                      : "Submit Work"}
+                  </button>
+                )}
+                {canSubmitRevision && (
+                  <button
+                    onClick={() => executeAction("submitWork", i)}
+                    disabled={loading || !selectedFiles[i]}
+                    className="px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {loadingAction === "submitWork"
+                      ? "Submitting..."
+                      : "Submit Revision"}
                   </button>
                 )}
                 {canRelease && (
@@ -353,6 +467,24 @@ export default function MilestoneCard({
                     className="px-3 py-1 text-xs bg-green-600 text-white rounded hover:bg-green-700 disabled:opacity-50"
                   >
                     Release
+                  </button>
+                )}
+                {canRequestRevision && (
+                  <button
+                    onClick={() => executeAction("requestRevision", i)}
+                    disabled={loading}
+                    className="px-3 py-1 text-xs bg-purple-600 text-white rounded hover:bg-purple-700 disabled:opacity-50"
+                  >
+                    Request Revision
+                  </button>
+                )}
+                {canForfeitRevision && (
+                  <button
+                    onClick={() => executeAction("forfeitRevision", i)}
+                    disabled={loading}
+                    className="px-3 py-1 text-xs bg-orange-600 text-white rounded hover:bg-orange-700 disabled:opacity-50"
+                  >
+                    Forfeit Revision
                   </button>
                 )}
                 {canDispute && (

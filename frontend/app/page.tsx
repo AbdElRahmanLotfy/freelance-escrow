@@ -40,12 +40,11 @@ export default function Home() {
         </p>
       </div>
       <div className="container mx-auto px-4 py-8 max-w-6xl">
-        {/* Header */}
         <div className="flex justify-between items-center mb-8 max-md:flex-wrap max-md:gap-5">
           <div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-start mb-3 flex-col  gap-3">
               <h1 className="text-3xl font-bold text-white">
-                🏗️ Freelance Escrow
+                🏗️ Decentralized Escrow Protocol
               </h1>
               <Link
                 href="/milestones"
@@ -55,16 +54,14 @@ export default function Home() {
               </Link>
             </div>
             <p className="text-sm text-gray-400 mt-1">
-              Decentralized escrow with automatic yield
+              Decentralized Escrow Protocol with automatic yield
             </p>
           </div>
           <ConnectButton />
         </div>
 
-        {/* Stats */}
         <EscrowStats />
 
-        {/* Create form */}
         <section id="create" className="mb-8">
           <h2 className="text-xl font-semibold text-white mb-4">
             Create New Escrow
@@ -74,7 +71,6 @@ export default function Home() {
           </div>
         </section>
 
-        {/* Escrow list */}
         <section>
           <h2 className="text-xl font-semibold text-white mb-4">
             Your Escrows
