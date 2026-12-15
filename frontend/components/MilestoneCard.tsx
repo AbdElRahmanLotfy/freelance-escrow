@@ -99,7 +99,7 @@ async function pinToIPFS(file: File): Promise<string> {
   form.append("pinataMetadata", JSON.stringify({ name: file.name }));
   const res = await fetch("https://api.pinata.cloud/pinning/pinFileToIPFS", {
     method: "POST",
-    headers: { Authorization: `Bearer ${process.env.NEXT_PUBLIC_PINATA_JWT}` },
+    headers: { Authorization: `Bearer ${process.env.NEXT_PUBLIC_PINATA_KEY}` },
     body: form,
   });
   if (!res.ok) {

@@ -12,9 +12,11 @@ import EscrowSkeleton from "./EscrowSkeleton";
 interface Milestone {
   name: string;
   amount: bigint;
-  isReleased: boolean;
+  flags: number;
+  workRevision: bigint;
+  workHash: string;
   workSubmittedAt: bigint;
-  isDisputed: boolean;
+  revisionDeadline: bigint;
 }
 
 interface MilestoneEscrowData {
